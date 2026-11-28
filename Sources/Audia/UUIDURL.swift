@@ -2,34 +2,14 @@ import AppKit
 import Foundation
 import SwiftUI
 
-enum UUIDURLStyle: String, CaseIterable, Identifiable {
-    case uuid
-    case base64URL
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .uuid: return "UUID"
-        case .base64URL: return "URL safe BASE64"
-        }
-    }
-}
-
 enum UUIDURLDefaults {
     static let enabledKey = "copyUUIDURL.enabled"
     static let prefixKey = "copyUUIDURL.prefix"
-    static let styleKey = "copyUUIDURL.type"
 }
 
 enum UUIDURL {
-    static func string(for uuid: UUID, style: UUIDURLStyle) -> String {
-        switch style {
-        case .uuid:
-            return uuid.uuidString
-        case .base64URL:
-            return base64URL(for: uuid)
-        }
+    static func string(for uuid: UUID) -> String {
+        base64URL(for: uuid)
     }
 
     static func base64URL(for uuid: UUID) -> String {
@@ -56,9 +36,8 @@ enum UUIDURL {
                            bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 
-    static func copyValue(prefix: String, uuid: UUID, style: UUIDURLStyle) -> String {
-        let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedPrefix + string(for: uuid, style: style)
+    static func copyValue(prefix: String, uuid: UUID) -> String {
+        prefix.trimmingCharacters(in: .whitespacesAndNewlines) + string(for: uuid)
     }
 
     static func copyToPasteboard(_ value: String) {
@@ -67,21 +46,18 @@ enum UUIDURL {
     }
 }
 
-struct CopyUUIDURLMenuItem: View {
+struct CopyURLMenuItem: View {
     let uuid: UUID
 
     @AppStorage(UUIDURLDefaults.enabledKey) private var enabled = false
     @AppStorage(UUIDURLDefaults.prefixKey) private var prefix = ""
-    @AppStorage(UUIDURLDefaults.styleKey) private var styleRaw = UUIDURLStyle.uuid.rawValue
 
     var body: some View {
         Group {
             Divider()
             if enabled {
-                Button("Copy UUID URL") {
-                    let style = UUIDURLStyle(rawValue: styleRaw) ?? .uuid
-                    let value = UUIDURL.copyValue(prefix: prefix, uuid: uuid, style: style)
-                    UUIDURL.copyToPasteboard(value)
+                Button("Copy URL") {
+                    UUIDURL.copyToPasteboard(UUIDURL.copyValue(prefix: prefix, uuid: uuid))
                 }
             }
         }

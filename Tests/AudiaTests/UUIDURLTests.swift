@@ -12,6 +12,7 @@ final class UUIDURLTests: XCTestCase {
         XCTAssertFalse(encoded.contains("/"))
         XCTAssertFalse(encoded.contains("="))
         XCTAssertEqual(UUIDURL.uuid(fromBase64URL: encoded), uuid)
+        XCTAssertEqual(UUIDURL.string(for: uuid), encoded)
     }
 
     func testURLSafeAlphabetEncodesAndDecodes() throws {
@@ -24,24 +25,19 @@ final class UUIDURLTests: XCTestCase {
 
     func testCopyValueTrimsPrefixAndConcatenatesDirectly() throws {
         let uuid = try XCTUnwrap(UUID(uuidString: "550e8400-e29b-41d4-a716-446655440000"))
+        let token = "VQ6EAOKbQdSnFkRmVUQAAA"
 
         XCTAssertEqual(
-            UUIDURL.copyValue(prefix: "  https://tracks.example/song/  ",
-                              uuid: uuid,
-                              style: .uuid),
-            "https://tracks.example/song/550E8400-E29B-41D4-A716-446655440000"
+            UUIDURL.copyValue(prefix: "  https://tracks.example/song/  ", uuid: uuid),
+            "https://tracks.example/song/" + token
         )
         XCTAssertEqual(
-            UUIDURL.copyValue(prefix: "tracks://",
-                              uuid: uuid,
-                              style: .base64URL),
-            "tracks://VQ6EAOKbQdSnFkRmVUQAAA"
+            UUIDURL.copyValue(prefix: "tracks://", uuid: uuid),
+            "tracks://" + token
         )
         XCTAssertEqual(
-            UUIDURL.copyValue(prefix: "   ",
-                              uuid: uuid,
-                              style: .base64URL),
-            "VQ6EAOKbQdSnFkRmVUQAAA"
+            UUIDURL.copyValue(prefix: "   ", uuid: uuid),
+            token
         )
     }
 }

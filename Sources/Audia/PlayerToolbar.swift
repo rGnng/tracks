@@ -489,7 +489,7 @@ struct QueueSongContextMenu: View {
     }
 }
 
-// MARK: - Left: transport + volume + device
+// MARK: - Left: transport + device
 
 private struct LeadingControls: View {
     @EnvironmentObject private var player: PlayerState
@@ -497,7 +497,6 @@ private struct LeadingControls: View {
     var body: some View {
         HStack(spacing: 12) {
             TransportControls()
-            VolumeControl()
             DeviceMenu()
         }
     }
@@ -542,6 +541,7 @@ private struct TransportButton: View {
 
 private struct VolumeControl: View {
     @EnvironmentObject private var player: PlayerState
+    var barWidth: CGFloat = 60
 
     private var icon: String {
         if player.isMutedForUI { return "speaker.slash.fill" }
@@ -563,13 +563,14 @@ private struct VolumeControl: View {
                   ? (player.isSystemMuted ? "Unmute system volume" : "Mute system volume")
                   : "Mute")
 
-            VolumeBar()
+            VolumeBar(width: barWidth)
         }
     }
 }
 
 private struct VolumeBar: View {
     @EnvironmentObject private var player: PlayerState
+    let width: CGFloat
 
     var body: some View {
         GeometryReader { geo in
@@ -593,9 +594,7 @@ private struct VolumeBar: View {
             .frame(width: w, height: 12)
             .position(x: w / 2, y: geo.size.height / 2)
         }
-        // Shorter than before to free up room for the controls next to the
-        // traffic lights, especially at the minimum window width.
-        .frame(width: 60, height: 24)
+        .frame(width: width, height: 24)
         .overlay(
             FractionDragControl { fraction in
                 player.setDisplayVolume(Double(fraction))
@@ -605,6 +604,7 @@ private struct VolumeBar: View {
 }
 
 private struct DeviceMenu: View {
+    @EnvironmentObject private var player: PlayerState
     @ObservedObject private var audioDevices = AudioDevices.shared
     @State private var isPresented = false
     @State private var hoveredID: String?
@@ -624,6 +624,20 @@ private struct DeviceMenu: View {
         .help("Select output device")
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    VolumeControl(barWidth: 228)
+                    Text("\(Int((player.displayVolume * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Theme.secondaryText)
+                        .monospacedDigit()
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+
+                Divider()
+
                 Text("Output Device")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(Theme.secondaryText)
@@ -966,7 +980,7 @@ private struct NowPlayingMenu: View {
                 }
             }
 
-            CopyUUIDURLMenuItem(uuid: song.id)
+            CopyURLMenuItem(uuid: song.id)
             Button("Get Info…") {
                 InfoCenter.shared.target = .song(song.id)
                 openWindow(id: "get-info")

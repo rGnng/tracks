@@ -65,7 +65,7 @@ and its `-wal`/`-shm` sidecars in that folder.
 
 - App is running from `/Users/n/Documents/ws/tracks/build/Tracks.app`.
 - Main window frame at the time of this snapshot: about `1098 x 823`.
-- Appearance: system/automatic; highlight color: Red; sidebar: playlist `337845818`;
+- Appearance: system/automatic; sidebar: playlist `337845818`;
   Add Time column hidden; playback queue empty. Output: plain `System Default`.
 - MPD is enabled, listening on all interfaces, port `6600`, empty password.
 - Current database: `~/Music/Tracks/library.sqlite` (WAL while the app is running).
@@ -153,7 +153,7 @@ Sources/Audia/
   MiniPlayerView.swift       Compact player UI and Liquid Glass mini traffic lights
   Components.swift           WindowConfigurator, titlebar layout, native drag, shared controls
   ContentView.swift          Root layout, sidebar/player/content composition
-  PlayerToolbar.swift        Top transport bar, seek, volume, output, search
+  PlayerToolbar.swift        Top transport bar, seek, output menu with volume, search
   SidebarView.swift          Library and playlist sidebar
   ContentPane.swift          Content routing and album sort/view settings
   ContentViews.swift         Album grid, album detail, song table, Add Seq/Add Time, selection
@@ -718,25 +718,22 @@ to be realized or on cached frame preferences.
   - The quality text field remains clickable and editable. Tested values include
     75, 80, 5 (clamps to 15), and 200 (clamps to 100).
 - Settings uses a normal numeric field and a `%` label; no Stepper.
-- Appearance > Highlights is a normal label with the color circles to its right,
-  matching the other Settings rows. It selects `highlightColor` (default
-  `graphite`) and offers System/Multicolor, Blue, Purple, Pink, Red, Orange,
-  Yellow, Green, Graphite. Scene roots apply `.accentColor` for native SwiftUI
-  controls; custom views use `Theme.highlight`, which reads the saved choice
-  directly so popovers and overlays do not depend on accent-environment
-  propagation. Outlines, links, active buttons, row hover, and custom controls
-  update live. Filled selections use `Theme.selectionFill`: the raw accent in
-  light mode and only 5%-darkened in dark mode. The selected sidebar row uses a
-  20% tint. `Theme.highlightForeground` switches selected-row text to black for
-  bright choices. Queue/History and Get Info tabs use `AccentSegmentedControl`
-  because AppKit's segmented picker ignores `.tint` and always uses the system accent.
+- The accent color is fixed to Graphite; there is no in-app highlight color
+  setting. Scene roots do not apply `.accentColor`, so native SwiftUI controls
+  use the static `AccentColor` asset. Custom views use `Theme.highlight`,
+  `Theme.selectionFill`, and `Theme.highlightForeground`, which resolve to the
+  same graphite color. Filled selections use `Theme.selectionFill`: the raw
+  accent in light mode and only 5%-darkened in dark mode. The selected sidebar
+  row uses a 20% tint. `Theme.highlightForeground` picks black or white
+  selected-row text for contrast. Queue/History and Get Info tabs use
+  `AccentSegmentedControl` because AppKit's segmented picker ignores `.tint` and
+  always uses the system accent.
 - Right-click context menus are native SwiftUI `.contextMenu` again. The app
   declares one static `AccentColor` asset (Graphite) via `NSAccentColorName`, so
-  native menus use a neutral graphite highlight that works beside any dynamic
-  in-app highlight. `scripts/build.sh` compiles
+  native menus use a neutral graphite highlight. `scripts/build.sh` compiles
   `Assets/AccentColors.xcassets` into `Assets.car`; this is build-time static and
   does not modify the signed bundle at runtime. Do not make `NSAccentColorName`
-  follow the runtime setting: rewriting Info.plist/Assets.car invalidates code
+  follow a runtime preference: rewriting Info.plist/Assets.car invalidates code
   signing and was rejected.
 - View > Appearance has Automatic/Light/Dark. `AppearanceController` applies the
   choice at the AppKit level (`NSApp.appearance` and every window's appearance).
@@ -775,14 +772,15 @@ may be connected.
 
 ### System volume and MPD
 
-The output-device menu is the single source of truth; there is no separate MPD
-volume toggle in Settings.
+The output-device menu is the single source of truth; the volume slider and mute
+button live at the top of that menu, and there is no separate MPD volume toggle
+in Settings.
 
 - The menu contains `System Default`, `System Default with Volume Control`, then
   real Core Audio devices.
 - Plain `System Default` uses `PlayerState.volume` (AVPlayer attenuation).
 - `System Default with Volume Control` and real output devices lock the player
-  at 100% and route MPD `setvol`/`volume` and the in-app slider to the macOS
+  at 100% and route MPD `setvol`/`volume` and the in-menu slider to the macOS
   output volume through Core Audio.
 - When system-volume mode is active, `setvol`/`volume` requests change the
   selected macOS output device. MPD's `volume` command is treated as a

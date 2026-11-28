@@ -5,7 +5,6 @@ import SwiftUI
 struct AudiaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("appearanceMode") private var appearanceMode = "auto"
-    @AppStorage("highlightColor") private var highlightColorRaw = HighlightColor.graphite.rawValue
     @AppStorage("showStatusBar") private var showStatusBar = true
     @AppStorage("showStatusBarFullScreen") private var showStatusBarFullScreen = true
     @ObservedObject private var sidebar = SidebarVisibilityStore.shared
@@ -15,16 +14,11 @@ struct AudiaApp: App {
         windowMode.isFullScreen ? showStatusBarFullScreen : showStatusBar
     }
 
-    private var highlightColor: Color {
-        (HighlightColor(rawValue: highlightColorRaw) ?? .system).color
-    }
-
     var body: some Scene {
         Window("Tracks", id: "main") {
             ContentView()
                 .environmentObject(PlayerState.shared)
                 .environmentObject(DebugSettings.shared)
-                .accentColor(highlightColor)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
@@ -101,13 +95,11 @@ struct AudiaApp: App {
 
         Settings {
             SettingsView()
-                .accentColor(highlightColor)
         }
         .defaultSize(width: 760, height: 720)
 
         Window("Get Info", id: "get-info") {
             GetInfoView()
-                .accentColor(highlightColor)
         }
         .defaultSize(width: 540, height: 620)
 
@@ -122,14 +114,12 @@ struct AudiaApp: App {
 
         Window("Open/Create Database", id: "database-setup") {
             DatabaseSetupView()
-                .accentColor(highlightColor)
         }
         .defaultSize(width: 540, height: 360)
         .windowResizability(.contentSize)
 
         Window("ReKey Database", id: "rekey-progress") {
             RekeyProgressView()
-                .accentColor(highlightColor)
         }
         .defaultSize(width: 680, height: 460)
         .windowResizability(.contentSize)
@@ -162,7 +152,6 @@ struct SettingsView: View {
     @AppStorage("albumSort") private var albumSort = GridSort.album.rawValue
     @AppStorage("albumSortDirection") private var albumSortDirection =
         GridSortDirection.ascending.rawValue
-    @AppStorage("highlightColor") private var highlightColor = HighlightColor.graphite.rawValue
     @AppStorage("mpd.enabled") private var mpdEnabled = false
     @AppStorage("mpd.allInterfaces") private var mpdAllInterfaces = false
     @AppStorage("mpd.addresses") private var mpdAddresses = "127.0.0.1"
@@ -175,9 +164,8 @@ struct SettingsView: View {
     @AppStorage(TrayController.DefaultsKey.playControlAction) private var trayPlayControlAction = true
     @AppStorage(TrayController.DefaultsKey.displayDurationMs)
     private var trayDisplayDurationMs = 1500
-    @AppStorage(UUIDURLDefaults.enabledKey) private var copyUUIDURLEnabled = false
-    @AppStorage(UUIDURLDefaults.prefixKey) private var copyUUIDURLPrefix = ""
-    @AppStorage(UUIDURLDefaults.styleKey) private var copyUUIDURLStyleRaw = UUIDURLStyle.uuid.rawValue
+    @AppStorage(UUIDURLDefaults.enabledKey) private var copyURLEnabled = false
+    @AppStorage(UUIDURLDefaults.prefixKey) private var copyURLPrefix = ""
     @State private var shortcutBindings = KeyboardShortcutStore.loadBindings()
     @State private var showRawShortcutValues = false
     @State private var selectedInAppBindingID: UUID?
@@ -387,7 +375,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 traySettings
                 mpdSettings
-                copyUUIDURLSettings
+                copyURLSettings
             }
         }
     }
@@ -417,43 +405,6 @@ struct SettingsView: View {
                         .frame(width: 100)
                     }
                 }
-            }
-
-            SettingsCard(title: "Theme") {
-                SettingsRow(title: "Highlight color") {
-                    highlightColorSwatches
-                }
-            }
-        }
-    }
-
-    private var highlightColorSwatches: some View {
-        HStack(spacing: 2) {
-            ForEach(HighlightColor.allCases) { choice in
-                let selected = highlightColor == choice.rawValue
-                Button {
-                    highlightColor = choice.rawValue
-                } label: {
-                    ZStack {
-                        if selected {
-                            Circle()
-                                .strokeBorder(Color.primary, lineWidth: 2)
-                                .frame(width: 24, height: 24)
-                        }
-                        Circle()
-                            .fill(choice.swatch)
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5)
-                            )
-                    }
-                    .frame(width: 26, height: 26)
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(choice.title)
-                .accessibilityLabel("\(choice.title) highlight")
             }
         }
     }
@@ -813,58 +764,30 @@ struct SettingsView: View {
         }
     }
 
-    private var copyUUIDURLSettings: some View {
-        SettingsCard(title: "Copy UUID URL") {
+    private var copyURLSettings: some View {
+        SettingsCard(title: "Copy URL") {
             SettingsRow(
-                title: "Enable Copy UUID URL",
-                subtitle: "Show Copy UUID URL above Get Info in song and album menus."
+                title: "Enable Copy URL",
+                subtitle: "Show Copy URL above Get Info in song and album menus."
             ) {
-                Toggle("", isOn: $copyUUIDURLEnabled)
+                Toggle("", isOn: $copyURLEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
 
-            if copyUUIDURLEnabled {
+            if copyURLEnabled {
                 SettingsDivider()
                 SettingsRow(title: "URL Prefix") {
                     TextField("", text: Binding(
-                        get: { copyUUIDURLPrefix },
+                        get: { copyURLPrefix },
                         set: { value in
-                            copyUUIDURLPrefix = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            copyURLPrefix = value.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(SettingsTypography.body)
                     .frame(width: 260)
-                }
-
-                SettingsDivider()
-                SettingsRow(title: "Type") {
-                    HStack(spacing: 14) {
-                        ForEach(UUIDURLStyle.allCases) { style in
-                            let selected = copyUUIDURLStyleRaw == style.rawValue
-                            Button {
-                                copyUUIDURLStyleRaw = style.rawValue
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: selected
-                                          ? "largecircle.fill.circle"
-                                          : "circle")
-                                        .font(.system(size: 13))
-                                        .foregroundColor(selected
-                                                         ? Theme.highlight
-                                                         : Theme.secondaryText)
-                                    Text(style.title)
-                                        .font(SettingsTypography.body)
-                                        .foregroundColor(Theme.primaryText)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(style.title)
-                        }
-                    }
                 }
             }
         }

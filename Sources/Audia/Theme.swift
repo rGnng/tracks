@@ -1,97 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// User-selectable highlight color. `system` follows the macOS accent color;
-/// the rest mirror the choices in System Settings > Appearance.
-enum HighlightColor: String, CaseIterable, Identifiable {
-    case system
-    case blue
-    case purple
-    case pink
-    case red
-    case orange
-    case yellow
-    case green
-    case graphite
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .system: return "System"
-        case .blue: return "Blue"
-        case .purple: return "Purple"
-        case .pink: return "Pink"
-        case .red: return "Red"
-        case .orange: return "Orange"
-        case .yellow: return "Yellow"
-        case .green: return "Green"
-        case .graphite: return "Graphite"
-        }
-    }
-
-    static var current: HighlightColor {
-        let raw = UserDefaults.standard.string(forKey: "highlightColor") ?? ""
-        return HighlightColor(rawValue: raw) ?? .graphite
-    }
-
-    var nsColor: NSColor {
-        switch self {
-        case .system: return .controlAccentColor
-        case .blue: return .systemBlue
-        case .purple: return .systemPurple
-        case .pink: return .systemPink
-        case .red: return .systemRed
-        case .orange: return .systemOrange
-        case .yellow: return .systemYellow
-        case .green: return .systemGreen
-        case .graphite: return .systemGray
-        }
-    }
-
-    var color: Color { Color(nsColor: nsColor) }
-
-    /// Accent fills are the raw color in light mode. In dark mode they are
-    /// deepened so large selected-row surfaces do not become neon.
-    func selectionNSColor(for appearance: NSAppearance) -> NSColor {
-        var resolved = nsColor
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = nsColor.usingColorSpace(.sRGB) ?? nsColor
-        }
-        guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
-            return resolved
-        }
-        return resolved.blended(withFraction: 0.05, of: .black) ?? resolved
-    }
-
-    var selectionColor: Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            selectionNSColor(for: appearance)
-        })
-    }
-
-    var swatch: AnyShapeStyle {
-        if self == .system {
-            return AnyShapeStyle(AngularGradient(
-                colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red],
-                center: .center
-            ))
-        }
-        return AnyShapeStyle(Color(nsColor: nsColor))
-    }
-
-    /// Light accent fills need dark text on selected rows for readability.
-    func prefersDarkForeground(for appearance: NSAppearance) -> Bool {
-        guard let rgb = selectionNSColor(for: appearance).usingColorSpace(.sRGB) else {
-            return false
-        }
-        let brightness = 0.299 * rgb.redComponent
-            + 0.587 * rgb.greenComponent
-            + 0.114 * rgb.blueComponent
-        return brightness > 0.55
-    }
-}
-
 /// iTunes-style palette with automatic light / dark variants.
 /// Colors are built as dynamic NSColors so they follow the system appearance.
 enum Theme {
@@ -141,15 +50,40 @@ enum Theme {
     /// Played portion of the seek bar inside the now-playing panel (neutral gray).
     static let lcdProgress = c((0.55, 0.55, 0.58), (0.62, 0.62, 0.66))
 
-    // Custom-drawn highlight surfaces read the saved choice directly. Native
-    // SwiftUI controls still use the scene-root `.accentColor`; this direct
-    // value also works inside popovers, where the accent environment can be lost.
-    static var highlight: Color { HighlightColor.current.color }
-    static var selectionFill: Color { HighlightColor.current.selectionColor }
-    static var highlightForeground: Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            HighlightColor.current.prefersDarkForeground(for: appearance) ? .black : .white
-        })
+    // Fixed Graphite accent, matching the static AccentColor asset that native
+    // controls and context menus use.
+    private static let highlightNSColor = NSColor.systemGray
+
+    static let highlight = Color(nsColor: highlightNSColor)
+    static let selectionFill = Color(nsColor: NSColor(name: nil) { appearance in
+        selectionNSColor(for: appearance)
+    })
+    static let highlightForeground = Color(nsColor: NSColor(name: nil) { appearance in
+        prefersDarkForeground(for: appearance) ? .black : .white
+    })
+
+    /// Accent fills are the raw color in light mode. In dark mode they are
+    /// deepened slightly so large selected-row surfaces do not become neon.
+    private static func selectionNSColor(for appearance: NSAppearance) -> NSColor {
+        var resolved = highlightNSColor
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = highlightNSColor.usingColorSpace(.sRGB) ?? highlightNSColor
+        }
+        guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
+            return resolved
+        }
+        return resolved.blended(withFraction: 0.05, of: .black) ?? resolved
+    }
+
+    /// Light accent fills need dark text on selected rows for readability.
+    private static func prefersDarkForeground(for appearance: NSAppearance) -> Bool {
+        guard let rgb = selectionNSColor(for: appearance).usingColorSpace(.sRGB) else {
+            return false
+        }
+        let brightness = 0.299 * rgb.redComponent
+            + 0.587 * rgb.greenComponent
+            + 0.114 * rgb.blueComponent
+        return brightness > 0.55
     }
 
     // Table rows

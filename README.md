@@ -60,7 +60,7 @@ separate project; Tracks itself still has no web view.
 - Double-clicking a sidebar playlist, Albums, or Recently Added plays it in the
   current content-view sort order.
 - Context menus provide Play, Shuffle, Add to Playlist, Play Next, Play Later,
-  Copy UUID URL, Get Info, and Go to Album/Artist. Copy UUID URL is optional and
+  Copy URL, Get Info, and Go to Album/Artist. Copy URL is optional and
   configured under **Settings > Services**. User playlists can also receive
   album and song drops.
 
@@ -88,8 +88,9 @@ separate project; Tracks itself still has no web view.
   or mini player rewinds/fast-forwards at 10x; the fast-forward/rewind media
   keys and Control Center seek gestures use the same hold-to-seek path.
 - The output menu offers plain **System Default**, **System Default with Volume
-  Control**, and every real Core Audio device. The volume-control option locks
-  player attenuation and routes the app volume controls to the macOS output.
+  Control**, and every real Core Audio device. The volume slider and mute button
+  live at the top of this menu. The volume-control option locks player
+  attenuation and routes the app volume controls to the macOS output.
 - Volume level and output selection persist across launches.
 
 ## Library management
@@ -172,11 +173,11 @@ WebTracks accepts album, song, and playlist tokens as a normal UUID, a compact
 #/<token>          # resolved as an album first, then a song
 ```
 
-To copy a matching link from Tracks, enable **Settings > Services > Copy UUID
-URL**, set a URL prefix ending with `/`, such as `https://music.example/#/`, and
-choose **UUID** or **URL safe BASE64**. Album and song context menus and the Now
-Playing menu then include **Copy UUID URL**, which copies the prefix followed by
-the token. A bare `#/` prefix works for both albums and songs because WebTracks
+To copy a matching link from Tracks, enable **Settings > Services > Copy URL**
+and set a URL prefix ending with `/`, such as `https://music.example/#/`. Album
+and song context menus and the Now Playing menu then include **Copy URL**, which
+copies the prefix followed by the URL-safe Base64 token. A bare `#/` prefix works
+for both albums and songs because WebTracks
 resolves the token as an album first and then as a song. WebTracks' own **Copy
 Album Link** and **Copy Song Link** actions build links from its configured host
 and `url_id_format`; both token formats remain valid for incoming links.
@@ -289,9 +290,8 @@ and `url_id_format`; both token formats remain valid for incoming links.
   scan progress.
 - Appearance supports Automatic, Light, and Dark, applied at the AppKit level so
   live system changes propagate to every window.
-- Highlight color offers System/Multicolor, Blue, Purple, Pink, Red, Orange,
-  Yellow, Green, and Graphite. Native context menus keep a neutral graphite
-  accent so they remain readable beside the in-app highlight.
+- The accent color is fixed to Graphite; native controls and context menus use
+  the same neutral accent, and there is no in-app highlight color setting.
 - Shortcuts are split into In-App and System-wide tables. Add an action with
   **+**, remove it with **−**, and click its Key field to record a combination.
   Defaults: mute `m`, volume down `-`, volume up `=`, play/pause Space, go to
@@ -299,10 +299,10 @@ and `url_id_format`; both token formats remain valid for incoming links.
   current song `F18`. **Shuffle Play All** shuffles every song in the enabled
   libraries; it is unassigned by default and can be recorded in the Shortcuts
   table. The star action targets the playing song, not the row selection.
-- **Services** hosts the menu-bar card, the MPD server, and **Copy UUID URL**.
-  Copy UUID URL adds a link-ready item to album and song context menus and the
-  Now Playing menu; set a URL prefix and choose UUID or URL-safe BASE64. See
-  [WebTracks interoperability](#webtracks-interoperability).
+- **Services** hosts the menu-bar card, the MPD server, and **Copy URL**.
+  Copy URL adds a link-ready item to album and song context menus and the
+  Now Playing menu; set a URL prefix and it appends the URL-safe Base64 token.
+  See [WebTracks interoperability](#webtracks-interoperability).
 - Opening Settings does not focus a text field or beep. The JPEG-quality field
   commits on Return or focus loss and clamps to 15–100.
 - The status bar summarizes the current selection with item count, total
