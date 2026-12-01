@@ -77,6 +77,8 @@ separate project; Tracks itself still has no web view.
   current track and shuffles the remainder; turning it off restores the normal
   album order. Repeat modes are Off, All, and One. Active Shuffle and Repeat
   controls get a subtle highlight.
+- Next/previous change tracks without starting playback when the player is
+  paused.
 - Playback History is most-recent-first and capped at 50 entries.
 - Missing files are marked in memory only. Confirmed missing tracks are skipped,
   permission/decoder errors are not marked missing, and one hundred consecutive

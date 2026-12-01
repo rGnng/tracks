@@ -353,6 +353,8 @@ Important schema decisions:
   own the timer and clamping. `seekForwardCommand` / `seekBackwardCommand`
   begin/end events (the macOS fast-forward and rewind media keys, plus
   Control Center press-and-hold) drive the same methods.
+- Next/previous preserve the paused state: while paused they load the adjacent
+  track without starting playback, and Play then resumes the loaded track.
 - Shuffle/random covers the unplayed queue: enabling it while stopped shuffles
   the whole queue, enabling it while playing keeps the current track and shuffles
   the remainder, and tracks appended while shuffle is active are randomized too.

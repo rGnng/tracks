@@ -990,12 +990,13 @@ final class PlayerState: ObservableObject {
 
     func next() {
         guard let i = currentIndex, !queueEntries.isEmpty else { return }
+        let shouldPlay = isPlaying
         if i + 1 < queueEntries.count {
             currentIndex = i + 1
-            beginCurrentTrack()
+            beginCurrentTrack(play: shouldPlay)
         } else if repeatMode != .off {
             currentIndex = 0
-            beginCurrentTrack()
+            beginCurrentTrack(play: shouldPlay)
         } else {
             finishQueue()
         }
@@ -1003,11 +1004,12 @@ final class PlayerState: ObservableObject {
 
     func previous() {
         guard let i = currentIndex, !queueEntries.isEmpty else { return }
+        let shouldPlay = isPlaying
         if elapsed > 3 || i == 0 {
-            beginCurrentTrack(countPlay: false)
+            beginCurrentTrack(countPlay: false, play: shouldPlay)
         } else {
             currentIndex = (i - 1 + queueEntries.count) % queueEntries.count
-            beginCurrentTrack()
+            beginCurrentTrack(play: shouldPlay)
         }
     }
 
@@ -1211,7 +1213,9 @@ final class PlayerState: ObservableObject {
 
     // MARK: Engine
 
-    private func beginCurrentTrack(countPlay: Bool = true, startAt: TimeInterval = 0) {
+    private func beginCurrentTrack(countPlay: Bool = true,
+                                   startAt: TimeInterval = 0,
+                                   play: Bool = true) {
         releasePlayer()
         stopTimer()
         elapsed = 0
@@ -1258,25 +1262,35 @@ final class PlayerState: ObservableObject {
                 seekGraceUntil = Date().addingTimeInterval(0.3)
             }
 
-            player.play()
-            isPlaying = true
-            startTimer()
-            announceTransportAction(.play)
+            if play {
+                player.play()
+            }
+            isPlaying = play
+            if play {
+                startTimer()
+                announceTransportAction(.play)
+            } else {
+                persistQueuePosition()
+            }
             return
         }
 
         // Fallback for entries without a decodable file: simulate transport.
         missingFileStreak.reset()
-        if countPlay {
+        if play, countPlay {
             Library.shared.recordPlay(song.id)
             recordHistory(song)
         }
         if startAt > 0 {
             elapsed = song.duration > 0 ? min(startAt, song.duration) : startAt
         }
-        isPlaying = true
-        startTimer()
-        announceTransportAction(.play)
+        isPlaying = play
+        if play {
+            startTimer()
+            announceTransportAction(.play)
+        } else {
+            persistQueuePosition()
+        }
     }
 
     private func releasePlayer() {
