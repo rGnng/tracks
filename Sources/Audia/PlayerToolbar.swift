@@ -604,7 +604,6 @@ private struct VolumeBar: View {
 }
 
 private struct DeviceMenu: View {
-    @EnvironmentObject private var player: PlayerState
     @ObservedObject private var audioDevices = AudioDevices.shared
     @State private var isPresented = false
     @State private var hoveredID: String?
@@ -624,17 +623,10 @@ private struct DeviceMenu: View {
         .help("Select output device")
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    VolumeControl(barWidth: 228)
-                    Text("\(Int((player.displayVolume * 100).rounded()))%")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Theme.secondaryText)
-                        .monospacedDigit()
-                        .frame(width: 34, alignment: .trailing)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                VolumeControl(barWidth: 282)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
 
                 Divider()
 
