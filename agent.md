@@ -139,9 +139,8 @@ Sources/Audia/
   Theme.swift                Light/dark colors and layout constants
   Models.swift               Artwork, Song, Album, Playlist, MusicLibrary, sidebar models
   Library.swift              Library singleton, database location, scanning, playlists
-  LibraryDatabase.swift      SQLite schema, sync, rekey, playlists, queue, index cleanup
+  LibraryDatabase.swift      SQLite schema, sync, identifier remapping, playlists, queue, index cleanup
   SongIdentity.swift         Identifier/path normalization and deterministic UUID formulas
-  RekeyProgress.swift        ReKey progress window, phase/progress state, INFO/ERROR log
   FLACLibrary.swift          FLAC/AVFoundation metadata readers and LibraryScanner
   ArtworkCache.swift         500x500 JPEG disk cache, quality, size, rebuild
   MPDServer.swift            Custom MPD TCP server, queue/playlists/album art
@@ -195,18 +194,14 @@ Sources/Audia/
   assigned as `library1`, `library2`, etc. when the library is added.
   Identifiers are user-renameable and enforced uniquely with a case-insensitive
   index.
-- `libraries.id_namespace` is the identifier snapshot used for deterministic
-  song UUIDs. Renaming an identifier leaves the namespace unchanged until an
-  explicit rekey.
-- Adding a library validates both identifier uniqueness and normalized
-  namespace uniqueness. Renaming validates against other identifiers and
-  namespaces. ReKey preflights all normalized identifiers for namespace
-  collisions before stopping playback or writing the database.
-- **Danger Zone > ReKey Database > ReKey All IDs** stops playback, clears the
-  queue and playback history, rescans current files, recomputes song/album/artist
-  UUIDs, remaps playlist items, and moves the artwork cache. A dedicated progress
-  window shows the current phase, determinate/indeterminate progress, and
-  timestamped INFO/ERROR entries. Tracks relaunches automatically afterward.
+- `libraries.id_namespace` stores the normalized identifier used for
+  deterministic song UUIDs. Renaming a library updates the namespace and
+  rewrites that library's song IDs in the same SQLite transaction.
+- Renaming remaps `playlist_items`, `player_queue`, and the in-memory queue,
+  History, and missing-file markers. Play counts, stars, dates, album IDs, and
+  artist IDs are preserved, and playback is not interrupted.
+- Adding a library validates identifier uniqueness, and renaming validates
+  against other identifiers and any legacy namespace values.
 - Libraries have a persisted enabled state. Disabling one hides its songs from
   all content views, stops playback, and clears the global queue and History.
   Song and playlist rows remain in SQLite for re-enable.
@@ -220,14 +215,16 @@ Sources/Audia/
 
 - Song ID: `stableUUID("song|" + id_namespace + "|" + relativePath)`, where
   the namespace is NFC-normalized and lowercased and the path is relative to
-  the library root.
+  the library root. The namespace tracks the current library identifier;
+  renaming rewrites the affected row IDs immediately.
 - Artist ID: `stableUUID("artist|" + NFC(lowercased(name)))`.
 - Album ID: `stableUUID("album|" + artistID + "|" + NFC(lowercased(title)))`.
 - Library ID: `stableUUID("library|" + path)`.
 - Library identifier: user-visible unique string, separate from the library UUID.
 - Playlist ID: random UUID.
 
-Never recompute song IDs during normal open/move/rebase operations.
+Never recompute song IDs during normal open/move/rebase operations; only a
+library identifier rename rewrites them.
 
 ### Core schema
 
@@ -701,9 +698,8 @@ to be realized or on cached frame preferences.
   files under the Artwork cache directory.
 - Settings has a Database card with the current database-folder path, a
   Reveal action, and **Open/Create Database…** (reuses the first-launch window).
-  The Libraries card is read-only and rows show the identifier, path, and ID
-  namespace. A separate **Danger Zone** card holds **ReKey Database** with the
-  **ReKey All IDs** button.
+  The Libraries card is read-only and rows show the identifier and path.
+  Renaming an identifier immediately updates the library's stored song IDs.
 - JPEG quality control:
   - Plain SwiftUI `TextField`, digits only.
   - Accepted range 15-100, default 80.

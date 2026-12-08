@@ -910,6 +910,32 @@ final class PlayerState: ObservableObject {
         }
     }
 
+    /// Follows a library identifier change after the database has rewritten its
+    /// song IDs. Queue entries, history, missing-file markers, and the pending
+    /// play count are mapped in place so playback continues uninterrupted.
+    func remapSongIDs(_ mapping: [UUID: UUID]) {
+        guard !mapping.isEmpty else { return }
+        func remappedID(_ id: UUID) -> UUID { mapping[id] ?? id }
+
+        func remappedEntry(_ entry: QueueEntry) -> QueueEntry {
+            guard let newID = mapping[entry.song.id] else { return entry }
+            var updated = entry
+            updated.song = entry.song.withID(newID)
+            return updated
+        }
+
+        queueEntries = queueEntries.map(remappedEntry)
+        baseQueueEntries = baseQueueEntries.map(remappedEntry)
+        historyIDs = historyIDs.map(remappedID)
+        history = history.map { song in
+            guard let newID = mapping[song.id] else { return song }
+            return song.withID(newID)
+        }
+        missingFileIDs = Set(missingFileIDs.map(remappedID))
+        pendingPlayCountSongID = pendingPlayCountSongID.map(remappedID)
+        persistHistory()
+    }
+
     /// Refreshes queued copies after tag edits or star changes.
     func applyUpdatedSongs(_ songs: [Song]) {
         guard !songs.isEmpty else { return }
@@ -1461,5 +1487,30 @@ final class PlayerState: ObservableObject {
         seekGraceUntil = nil
         persistQueue()
         announceTransportAction(.stop)
+    }
+}
+
+private extension Song {
+    /// Returns a copy with a new identity while keeping every other field.
+    func withID(_ id: UUID) -> Song {
+        Song(id: id,
+             title: title,
+             artist: artist,
+             album: album,
+             albumArtist: albumArtist,
+             genre: genre,
+             duration: duration,
+             trackNumber: trackNumber,
+             trackTotal: trackTotal,
+             discNumber: discNumber,
+             discTotal: discTotal,
+             comments: comments,
+             year: year,
+             plays: plays,
+             dateAdded: dateAdded,
+             fileURL: fileURL,
+             fileSize: fileSize,
+             isStarred: isStarred,
+             starredAt: starredAt)
     }
 }

@@ -101,18 +101,16 @@ separate project; Tracks itself still has no web view.
   owns only `library.sqlite`, `library.sqlite-wal`, and `library.sqlite-shm` in
   the Database folder; it never modifies music-library files, tags, artwork, or
   folder structure.
-- Each library has a unique, user-editable identifier and a UUID namespace. New
-  libraries default to `library1`, `library2`, and so on; both identifier and
-  namespace collisions are checked on add and rename, and ReKey preflights all
-  namespaces before making changes.
+- Each library has a unique, user-editable identifier. New libraries default to
+  `library1`, `library2`, and so on; identifier collisions are checked on add
+  and rename.
 - Song, album, artist, and library UUIDs are deterministic and stable across
-  databases. Renaming the identifier does not change existing IDs until
-  **Danger Zone > ReKey Database > ReKey All IDs** is run, which stops playback,
-  clears the queue and playback history, and recomputes song, album, and artist
-  UUIDs while preserving playlists, play counts, and stars. A progress window
-  reports each phase with timestamped INFO/ERROR entries. Tracks restarts
-  automatically afterward so in-memory IDs are reloaded. The exact derivation
-  is shared with WebTracks; see [WebTracks interoperability](#webtracks-interoperability).
+  databases. Renaming a library identifier immediately rewrites that library's
+  song UUIDs in SQLite and remaps playlist entries, the saved queue, and
+  History, while preserving play counts, stars, and dates. Album and artist
+  IDs do not depend on the library identifier and stay unchanged. Playback is
+  not interrupted. The exact derivation is shared with WebTracks; see
+  [WebTracks interoperability](#webtracks-interoperability).
 - The Database is located on first launch; **Settings > Library > Database >
   Open/Create Database…** can open another existing Tracks database or create a
   new one. Database and library folders are allowed to overlap.
@@ -158,10 +156,10 @@ album   = "album|"   + artistID + "|" + lowercase(NFC(title))
 
 `normalized(namespace)` is trimmed, NFC-normalized, and lowercased. Relative
 paths are library-root relative, NFC-normalized, and drop a leading `/`. The
-namespace is a snapshot of the library identifier: renaming the identifier does
-not change existing IDs until ReKey runs. Because each app owns a database
-copy, ReKey in one app does not update the other; run it in both when the
-namespaces must stay aligned.
+namespace always tracks the current library identifier: renaming immediately
+rewrites song IDs in SQLite and remaps playlist entries and the saved queue.
+Because each app owns a database copy, renaming in one app does not update the
+other; rename in both when the namespaces must stay aligned.
 
 ### Links between the apps
 
@@ -436,7 +434,7 @@ Sources/Audia/
   Content views         ContentPane, ContentViews, BrowserViews, ContextMenus,
                         PlaylistActions, MarqueeSelection, ListScroll
   Library and data      Library, LibraryDatabase, SongIdentity,
-                        LibraryRelocationMatcher, RekeyProgress, UUIDURL, Models
+                        LibraryRelocationMatcher, UUIDURL, Models
   Metadata and artwork  FLACLibrary, ArtworkCache, GetInfo
   Playback              PlayerState, AudioDevices, SystemVolume, SystemNowPlaying
   Input and navigation  DragController, NavigationRouter, NavigationCenter,

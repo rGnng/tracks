@@ -13,6 +13,26 @@ struct SettingsFocusSink: NSViewRepresentable {
     func updateNSView(_ nsView: FocusSinkView, context: Context) {}
 }
 
+/// SwiftUI's `Settings` scene ignores `.windowStyle(.hiddenTitleBar)`, so the
+/// backing window is configured directly. Content extends into the title-bar
+/// area while the traffic lights remain in place.
+struct SettingsWindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { WindowChromeView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class WindowChromeView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarSeparatorStyle = .none
+        }
+    }
+}
+
 final class FocusSinkView: NSView {
     private var keyObserver: NSObjectProtocol?
     private var closeObserver: NSObjectProtocol?

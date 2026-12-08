@@ -1,10 +1,10 @@
 import Foundation
 
-/// Deterministic identity helpers shared by scanning and manual rekeying.
+/// Deterministic identity helpers shared by scanning and library renames.
 ///
-/// A library's `identifier` is user-editable, but `idNamespace` is the value
-/// actually used for song UUIDs. The namespace changes only when the user
-/// explicitly rekeys the library.
+/// A library's `identifier` is user-editable and is also the namespace used for
+/// song UUIDs. Renaming it immediately rewrites the affected song IDs in the
+/// database.
 enum SongIdentity {
     static func normalizeIdentifier(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,17 +86,6 @@ enum LibraryIdentityValidator {
             SongIdentity.normalizeIdentifier($0.idNamespace) == key
         }) {
             throw LibraryError.namespaceInUse(key)
-        }
-    }
-
-    static func validateRekey(libraries: [MusicLibrary]) throws {
-        var seen = Set<String>()
-        for library in libraries {
-            let namespace = SongIdentity.normalizeIdentifier(library.identifier)
-            guard !namespace.isEmpty else { throw LibraryError.invalidIdentifier }
-            guard seen.insert(namespace).inserted else {
-                throw LibraryError.namespaceInUse(namespace)
-            }
         }
     }
 }

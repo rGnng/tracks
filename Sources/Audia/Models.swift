@@ -248,16 +248,16 @@ struct PersistedPlayerQueue {
 /// A read-only music library owned by another application.
 ///
 /// `identifier` is a user-visible, globally unique label stored in the
-/// database. It is intentionally separate from `id`: the UUID remains the
-/// stable internal key, while the identifier can be renamed without breaking
-/// songs, playlists, or the playback queue.
+/// database. It is also the namespace for deterministic song UUIDs, so
+/// renaming it immediately rewrites that library's song IDs while keeping
+/// playlists, play counts, stars, and the playback queue intact.
 struct MusicLibrary: Identifiable, Hashable {
     let id: UUID
     var path: String
     var name: String
     var identifier: String
-    /// The identifier snapshot used for deterministic song UUIDs. It changes
-    /// only when the library is explicitly rekeyed.
+    /// The normalized identifier used for deterministic song UUIDs. It is kept
+    /// in sync with `identifier` whenever the identifier changes.
     var idNamespace: String
     var isEnabled: Bool
 
@@ -281,14 +281,6 @@ struct MusicLibrary: Identifiable, Hashable {
 struct LibraryAddition {
     let path: String
     let identifier: String?
-}
-
-struct LibraryRekeyResult {
-    let songIDMap: [UUID: UUID]
-    let albumIDMap: [UUID: UUID]
-    let songCount: Int
-    let albumCount: Int
-    let artistCount: Int
 }
 
 struct ArtistSummary: Identifiable, Hashable {

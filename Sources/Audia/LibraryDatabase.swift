@@ -8,7 +8,6 @@ enum LibraryDatabaseError: LocalizedError {
     case backupFailed(String)
     case transactionFailed(String)
     case identifierInUse(String)
-    case namespaceConflict(String)
 
     var errorDescription: String? {
         switch self {
@@ -20,8 +19,6 @@ enum LibraryDatabaseError: LocalizedError {
             return "Could not update the library database: \(message)"
         case .identifierInUse(let identifier):
             return "The library identifier “\(identifier)” is already in use. Choose another one."
-        case .namespaceConflict(let namespace):
-            return "ReKey aborted: the library namespace “\(namespace)” is used by more than one library."
         }
     }
 }
@@ -45,53 +42,6 @@ final class LibraryDatabase {
         let artist: String
         let genre: String
         let year: String
-    }
-
-    private struct RekeyArtist {
-        let id: UUID
-        let name: String
-    }
-
-    private struct RekeyAlbum {
-        var id: UUID
-        var title: String
-        var artistID: String
-        var genre: String
-        var year: String
-        var artwork: Data?
-    }
-
-    private struct RekeySong {
-        var id: UUID
-        var path: String
-        var libraryID: UUID?
-        var title: String
-        var artistID: String
-        var albumID: String
-        var genre: String
-        var year: String
-        var track: Int
-        var trackTotal: Int
-        var disc: Int
-        var discTotal: Int
-        var comments: String
-        var duration: Double
-        var dateAdded: Double
-        var playCount: Int
-        var rating: Int
-        var loved: Int
-        var starredAt: Double
-        var lastPlayed: Double?
-        var skipCount: Int
-        var mtime: Double
-        var fileSize: Int64
-    }
-
-    private struct RekeyPlaylistItem {
-        let playlistID: String
-        let songID: UUID
-        let position: Int
-        let addedAt: Double
     }
 
     init(path: String) {
@@ -453,388 +403,6 @@ final class LibraryDatabase {
         return artworkByAlbumID
     }
 
-    /// Recomputes every song, album, and artist UUID from the current library
-    /// namespaces, relative paths, and stored metadata. Song rows are rebuilt
-    /// in place so play counts, stars, dates, playlists, and the saved queue
-    /// survive the ID change.
-    func rekeyAllLibraries(reporter: RekeyProgressReporter = RekeyProgressReporter()) throws -> LibraryRekeyResult {
-        reporter.phase("Reading database", 0.02)
-        let libraries = loadLibraries()
-        guard !libraries.isEmpty else {
-            reporter.info("No libraries to rekey")
-            return LibraryRekeyResult(songIDMap: [:], albumIDMap: [:],
-                                      songCount: 0, albumCount: 0, artistCount: 0)
-        }
-        var namespaceSet = Set<String>()
-        for library in libraries {
-            let namespace = SongIdentity.normalizeIdentifier(library.identifier)
-            guard !namespace.isEmpty else {
-                throw LibraryDatabaseError.namespaceConflict("empty")
-            }
-            guard namespaceSet.insert(namespace).inserted else {
-                throw LibraryDatabaseError.namespaceConflict(namespace)
-            }
-        }
-        reporter.info("Validated \(libraries.count) library namespaces")
-        reporter.info("Loaded \(libraries.count) libraries")
-
-        var artistNames: [String: String] = [:]
-        if let stmt = prepare("SELECT id, name FROM artists") {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let id = text(stmt, 0), let name = text(stmt, 1) {
-                    artistNames[id] = name
-                }
-            }
-            sqlite3_finalize(stmt)
-        }
-
-        var oldAlbums: [String: RekeyAlbum] = [:]
-        if let stmt = prepare("""
-            SELECT id, title, artist_id, genre, year, artwork FROM albums
-            """) {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                guard let id = text(stmt, 0), let uuid = UUID(uuidString: id) else { continue }
-                oldAlbums[id] = RekeyAlbum(id: uuid,
-                                           title: text(stmt, 1) ?? "",
-                                           artistID: text(stmt, 2) ?? "",
-                                           genre: text(stmt, 3) ?? "",
-                                           year: text(stmt, 4) ?? "",
-                                           artwork: blob(stmt, 5))
-            }
-            sqlite3_finalize(stmt)
-        }
-
-        var songs: [RekeySong] = []
-        if let stmt = prepare("""
-            SELECT id, path, library_id, title, artist_id, album_id, genre, year,
-                   track, track_total, disc, disc_total, comments, duration,
-                   date_added, play_count, rating, loved, starred_at, last_played,
-                   skip_count, mtime, file_size
-            FROM songs
-            """) {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                guard let idString = text(stmt, 0),
-                      let id = UUID(uuidString: idString) else { continue }
-                songs.append(RekeySong(
-                    id: id,
-                    path: text(stmt, 1) ?? "",
-                    libraryID: text(stmt, 2).flatMap(UUID.init(uuidString:)),
-                    title: text(stmt, 3) ?? "",
-                    artistID: text(stmt, 4) ?? "",
-                    albumID: text(stmt, 5) ?? "",
-                    genre: text(stmt, 6) ?? "",
-                    year: text(stmt, 7) ?? "",
-                    track: int(stmt, 8),
-                    trackTotal: int(stmt, 9),
-                    disc: int(stmt, 10),
-                    discTotal: int(stmt, 11),
-                    comments: text(stmt, 12) ?? "",
-                    duration: double(stmt, 13),
-                    dateAdded: double(stmt, 14),
-                    playCount: int(stmt, 15),
-                    rating: int(stmt, 16),
-                    loved: int(stmt, 17),
-                    starredAt: double(stmt, 18),
-                    lastPlayed: optionalDouble(stmt, 19),
-                    skipCount: int(stmt, 20),
-                    mtime: double(stmt, 21),
-                    fileSize: Int64(int(stmt, 22))
-                ))
-            }
-            sqlite3_finalize(stmt)
-        }
-
-        var playlistItems: [RekeyPlaylistItem] = []
-        if let stmt = prepare("""
-            SELECT playlist_id, song_id, position, added_at FROM playlist_items
-            """) {
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                guard let playlistID = text(stmt, 0),
-                      let songIDString = text(stmt, 1),
-                      let songID = UUID(uuidString: songIDString) else { continue }
-                playlistItems.append(RekeyPlaylistItem(
-                    playlistID: playlistID,
-                    songID: songID,
-                    position: int(stmt, 2),
-                    addedAt: double(stmt, 3)
-                ))
-            }
-            sqlite3_finalize(stmt)
-        }
-
-        let savedQueue = loadPlayerQueue()
-        reporter.info("Loaded \(songs.count) songs, \(oldAlbums.count) albums, \(artistNames.count) artists, and \(playlistItems.count) playlist items")
-        reporter.phase("Calculating new UUIDs", 0.2)
-        let libraryByID = Dictionary(uniqueKeysWithValues: libraries.map { ($0.id, $0) })
-        let newNamespaceByLibraryID = Dictionary(uniqueKeysWithValues: libraries.map {
-            ($0.id, SongIdentity.normalizeIdentifier($0.identifier))
-        })
-        let sortedLibraries = libraries.sorted { $0.path.count > $1.path.count }
-
-        func ownerLibrary(for song: RekeySong) -> MusicLibrary? {
-            if let libraryID = song.libraryID, let library = libraryByID[libraryID] {
-                return library
-            }
-            let path = canonicalPath(song.path)
-            return sortedLibraries.first { isUnder(path, root: canonicalPath($0.path)) }
-        }
-
-        var newArtists: [String: RekeyArtist] = [:]
-        func ensureNewArtist(name: String) -> String {
-            let id = SongIdentity.artistID(name: name).uuidString
-            if newArtists[id] == nil {
-                newArtists[id] = RekeyArtist(id: UUID(uuidString: id) ?? UUID(), name: name)
-            }
-            return id
-        }
-
-        var newAlbums: [String: RekeyAlbum] = [:]
-        var oldToNewAlbum: [String: String] = [:]
-        for oldAlbum in oldAlbums.values {
-            let albumArtistName = artistNames[oldAlbum.artistID] ?? ""
-            let albumArtistID = ensureNewArtist(name: albumArtistName)
-            let newID = SongIdentity.albumID(artistID: albumArtistID,
-                                             title: oldAlbum.title).uuidString
-            oldToNewAlbum[oldAlbum.id.uuidString] = newID
-            if var existing = newAlbums[newID] {
-                if existing.genre.isEmpty { existing.genre = oldAlbum.genre }
-                if existing.year.isEmpty { existing.year = oldAlbum.year }
-                if existing.artwork == nil { existing.artwork = oldAlbum.artwork }
-                newAlbums[newID] = existing
-            } else {
-                newAlbums[newID] = RekeyAlbum(id: UUID(uuidString: newID) ?? oldAlbum.id,
-                                              title: oldAlbum.title,
-                                              artistID: albumArtistID,
-                                              genre: oldAlbum.genre,
-                                              year: oldAlbum.year,
-                                              artwork: oldAlbum.artwork)
-            }
-        }
-
-        var oldToNewSong: [UUID: UUID] = [:]
-        var newToOldSong: [UUID: UUID] = [:]
-        var rekeyedSongs: [RekeySong] = []
-        rekeyedSongs.reserveCapacity(songs.count)
-
-        for var song in songs {
-            let owner = ownerLibrary(for: song)
-            let newSongID: UUID
-            if let owner,
-               let relative = SongIdentity.relativePath(filePath: song.path,
-                                                        libraryRoot: owner.path) {
-                let namespace = newNamespaceByLibraryID[owner.id] ?? owner.idNamespace
-                newSongID = SongIdentity.songID(namespace: namespace,
-                                                relativePath: relative)
-            } else {
-                newSongID = song.id
-                AppLog.library.warning("Rekey kept a legacy song ID because no library namespace matched: \(song.path, privacy: .public)")
-            }
-            if let existing = newToOldSong[newSongID], existing != song.id {
-                throw LibraryDatabaseError.transactionFailed(
-                    "Rekey produced a duplicate song ID for \(song.path)."
-                )
-            }
-            newToOldSong[newSongID] = song.id
-            oldToNewSong[song.id] = newSongID
-
-            let trackArtistName = artistNames[song.artistID] ?? ""
-            let newTrackArtistID = ensureNewArtist(name: trackArtistName)
-
-            let oldAlbum = oldAlbums[song.albumID]
-            let albumArtistName = oldAlbum.flatMap { artistNames[$0.artistID] } ?? ""
-            let albumArtistID = ensureNewArtist(name: albumArtistName)
-            let newAlbumID: String
-            if let mapped = oldToNewAlbum[song.albumID] {
-                newAlbumID = mapped
-            } else {
-                newAlbumID = SongIdentity.albumID(artistID: albumArtistID,
-                                                  title: oldAlbum?.title ?? "").uuidString
-                oldToNewAlbum[song.albumID] = newAlbumID
-                if newAlbums[newAlbumID] == nil {
-                    newAlbums[newAlbumID] = RekeyAlbum(
-                        id: UUID(uuidString: newAlbumID) ?? UUID(),
-                        title: oldAlbum?.title ?? "",
-                        artistID: albumArtistID,
-                        genre: oldAlbum?.genre ?? "",
-                        year: oldAlbum?.year ?? "",
-                        artwork: oldAlbum?.artwork
-                    )
-                }
-            }
-
-            song.id = newSongID
-            song.libraryID = owner?.id ?? song.libraryID
-            song.artistID = newTrackArtistID
-            song.albumID = newAlbumID
-            rekeyedSongs.append(song)
-        }
-
-        reporter.info("Mapped \(oldToNewSong.count) songs and \(oldToNewAlbum.count) albums")
-        reporter.phase("Writing database", 0.45)
-        let backupURL = try backup()
-        reporter.info("Backup created: \(backupURL.lastPathComponent)")
-        try executeThrowing("BEGIN IMMEDIATE;")
-        do {
-            try executeThrowing("DELETE FROM playlist_items;")
-            try executeThrowing("DELETE FROM songs;")
-            try executeThrowing("DELETE FROM albums;")
-            try executeThrowing("DELETE FROM artists;")
-
-            for artist in newArtists.values {
-                guard let stmt = prepare("INSERT INTO artists(id, name) VALUES(?, ?)") else {
-                    throw LibraryDatabaseError.transactionFailed("Could not prepare artist insert")
-                }
-                bind(stmt, 1, artist.id.uuidString)
-                bind(stmt, 2, artist.name)
-                let result = sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-                guard result == SQLITE_DONE else {
-                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
-                }
-            }
-
-            let referencedAlbumIDs = Set(rekeyedSongs.map(\.albumID))
-            for album in newAlbums.values where referencedAlbumIDs.contains(album.id.uuidString) {
-                guard let stmt = prepare("""
-                    INSERT INTO albums(id, title, artist_id, genre, year, artwork)
-                    VALUES(?, ?, ?, ?, ?, ?)
-                    """) else {
-                    throw LibraryDatabaseError.transactionFailed("Could not prepare album insert")
-                }
-                bind(stmt, 1, album.id.uuidString)
-                bind(stmt, 2, album.title)
-                bind(stmt, 3, album.artistID)
-                bind(stmt, 4, album.genre)
-                bind(stmt, 5, album.year)
-                bind(stmt, 6, album.artwork)
-                let result = sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-                guard result == SQLITE_DONE else {
-                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
-                }
-            }
-
-            for song in rekeyedSongs {
-                guard let stmt = prepare("""
-                    INSERT INTO songs(id, path, library_id, title, artist_id, album_id,
-                                      genre, year, track, track_total, disc, disc_total,
-                                      comments, duration, date_added, play_count, rating,
-                                      loved, starred_at, last_played, skip_count, mtime,
-                                      file_size)
-                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """) else {
-                    throw LibraryDatabaseError.transactionFailed("Could not prepare song insert")
-                }
-                bind(stmt, 1, song.id.uuidString)
-                bind(stmt, 2, song.path)
-                bind(stmt, 3, song.libraryID?.uuidString)
-                bind(stmt, 4, song.title)
-                bind(stmt, 5, song.artistID)
-                bind(stmt, 6, song.albumID)
-                bind(stmt, 7, song.genre)
-                bind(stmt, 8, song.year)
-                bind(stmt, 9, song.track)
-                bind(stmt, 10, song.trackTotal)
-                bind(stmt, 11, song.disc)
-                bind(stmt, 12, song.discTotal)
-                bind(stmt, 13, song.comments)
-                bind(stmt, 14, song.duration)
-                bind(stmt, 15, song.dateAdded)
-                bind(stmt, 16, song.playCount)
-                bind(stmt, 17, song.rating)
-                bind(stmt, 18, song.loved)
-                bind(stmt, 19, song.starredAt)
-                if let lastPlayed = song.lastPlayed {
-                    bind(stmt, 20, lastPlayed)
-                } else {
-                    sqlite3_bind_null(stmt, 20)
-                }
-                bind(stmt, 21, song.skipCount)
-                bind(stmt, 22, song.mtime)
-                bind(stmt, 23, Int(song.fileSize))
-                let result = sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-                guard result == SQLITE_DONE else {
-                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
-                }
-            }
-
-            for item in playlistItems {
-                guard let stmt = prepare("""
-                    INSERT OR IGNORE INTO playlist_items(playlist_id, song_id, position, added_at)
-                    VALUES(?, ?, ?, ?)
-                    """) else {
-                    throw LibraryDatabaseError.transactionFailed("Could not prepare playlist item insert")
-                }
-                let songID = oldToNewSong[item.songID] ?? item.songID
-                bind(stmt, 1, item.playlistID)
-                bind(stmt, 2, songID.uuidString)
-                bind(stmt, 3, item.position)
-                bind(stmt, 4, item.addedAt)
-                let result = sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-                guard result == SQLITE_DONE else {
-                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
-                }
-            }
-
-            if let savedQueue {
-                let entries = savedQueue.entries.map {
-                    PersistedQueueEntry(id: $0.id, songID: oldToNewSong[$0.songID] ?? $0.songID)
-                }
-                let baseEntries = savedQueue.baseEntries.map {
-                    PersistedQueueEntry(id: $0.id, songID: oldToNewSong[$0.songID] ?? $0.songID)
-                }
-                savePlayerQueue(PersistedPlayerQueue(
-                    entries: entries,
-                    baseEntries: baseEntries,
-                    nextQueueID: savedQueue.nextQueueID,
-                    currentIndex: savedQueue.currentIndex,
-                    elapsed: savedQueue.elapsed
-                ))
-            }
-
-            for library in libraries {
-                guard let stmt = prepare("UPDATE libraries SET id_namespace = ? WHERE id = ?") else {
-                    throw LibraryDatabaseError.transactionFailed("Could not prepare library rekey update")
-                }
-                bind(stmt, 1, SongIdentity.normalizeIdentifier(library.identifier))
-                bind(stmt, 2, library.id.uuidString)
-                let result = sqlite3_step(stmt)
-                sqlite3_finalize(stmt)
-                guard result == SQLITE_DONE else {
-                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
-                }
-            }
-
-            cleanupOrphans()
-            try executeThrowing("COMMIT;")
-        } catch {
-            exec("ROLLBACK;")
-            throw error
-        }
-
-        reporter.phase("Finalizing", 0.9)
-        reporter.info("Rebuilt songs, albums, artists, playlists, and the saved queue")
-        let referencedOldAlbumIDs = Set(songs.map(\.albumID))
-        var albumIDMap: [UUID: UUID] = [:]
-        for (old, new) in oldToNewAlbum where referencedOldAlbumIDs.contains(old) {
-            guard let oldID = UUID(uuidString: old),
-                  let newID = UUID(uuidString: new) else { continue }
-            albumIDMap[oldID] = newID
-        }
-        let insertedAlbumIDs = Set(rekeyedSongs.map(\.albumID))
-        let insertedAlbums = newAlbums.filter { insertedAlbumIDs.contains($0.key) }
-        let insertedArtistIDs = Set(rekeyedSongs.map(\.artistID))
-            .union(insertedAlbums.values.map(\.artistID))
-        AppLog.library.notice("Rekeyed \(rekeyedSongs.count, privacy: .public) songs and \(insertedAlbums.count, privacy: .public) albums")
-        return LibraryRekeyResult(songIDMap: oldToNewSong,
-                                  albumIDMap: albumIDMap,
-                                  songCount: rekeyedSongs.count,
-                                  albumCount: insertedAlbums.count,
-                                  artistCount: insertedArtistIDs.count)
-    }
-
     private func canonicalPath(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
@@ -927,20 +495,133 @@ final class LibraryDatabase {
                             isEnabled: true)
     }
 
-    func setLibraryIdentifier(_ id: UUID, identifier: String) throws {
-        guard let stmt = prepare("UPDATE libraries SET identifier = ? WHERE id = ?") else {
-            throw LibraryDatabaseError.transactionFailed("Could not prepare identifier update")
+    /// Renames a library and immediately rewrites the deterministic song IDs
+    /// that depend on its identifier. Playlist items, the saved player queue,
+    /// and the stored namespace are updated in the same transaction.
+    ///
+    /// - Returns: The old-to-new song ID map so in-memory state can follow the
+    ///   rename without interrupting playback.
+    @discardableResult
+    func setLibraryIdentifier(_ id: UUID, identifier: String) throws -> [UUID: UUID] {
+        let namespace = SongIdentity.normalizeIdentifier(identifier)
+        guard !namespace.isEmpty else {
+            throw LibraryDatabaseError.transactionFailed("A library identifier must not be empty.")
         }
-        bind(stmt, 1, identifier)
-        bind(stmt, 2, id.uuidString)
-        let result = sqlite3_step(stmt)
-        sqlite3_finalize(stmt)
-        if result == SQLITE_CONSTRAINT {
-            throw LibraryDatabaseError.identifierInUse(identifier)
+        guard let library = loadLibraries().first(where: { $0.id == id }) else {
+            throw LibraryDatabaseError.transactionFailed("The library no longer exists.")
         }
-        guard result == SQLITE_DONE else {
-            throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
+
+        var songIDMap: [UUID: UUID] = [:]
+        for entry in songPaths(forLibrary: id) {
+            guard let relative = SongIdentity.relativePath(filePath: entry.path,
+                                                           libraryRoot: library.path) else {
+                AppLog.library.warning("Keeping the old song ID while renaming \(library.identifier, privacy: .public): \(entry.path, privacy: .public) is outside the library.")
+                continue
+            }
+            let newID = SongIdentity.songID(namespace: namespace, relativePath: relative)
+            if newID != entry.id {
+                songIDMap[entry.id] = newID
+            }
         }
+        let savedQueue = loadPlayerQueue()
+
+        try executeThrowing("BEGIN IMMEDIATE;")
+        do {
+            for other in loadLibraries() where other.id != id {
+                let otherIdentifier = SongIdentity.normalizeIdentifier(other.identifier)
+                let otherNamespace = SongIdentity.normalizeIdentifier(other.idNamespace)
+                guard otherIdentifier != namespace, otherNamespace != namespace else {
+                    throw LibraryDatabaseError.identifierInUse(identifier)
+                }
+            }
+
+            guard let libraryStmt = prepare("""
+                UPDATE libraries SET identifier = ?, id_namespace = ? WHERE id = ?
+                """) else {
+                throw LibraryDatabaseError.transactionFailed("Could not prepare identifier update")
+            }
+            bind(libraryStmt, 1, identifier)
+            bind(libraryStmt, 2, namespace)
+            bind(libraryStmt, 3, id.uuidString)
+            let libraryResult = sqlite3_step(libraryStmt)
+            sqlite3_finalize(libraryStmt)
+            if libraryResult == SQLITE_CONSTRAINT {
+                throw LibraryDatabaseError.identifierInUse(identifier)
+            }
+            guard libraryResult == SQLITE_DONE else {
+                throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
+            }
+
+            // Two-phase updates keep primary keys valid even when IDs move
+            // between rows in the same transaction.
+            var temporaryIDs: [UUID: String] = [:]
+            for oldID in songIDMap.keys {
+                let temporaryID = UUID().uuidString
+                temporaryIDs[oldID] = temporaryID
+                guard let stmt = prepare("UPDATE songs SET id = ? WHERE id = ? AND library_id = ?") else {
+                    throw LibraryDatabaseError.transactionFailed("Could not prepare song ID update")
+                }
+                bind(stmt, 1, temporaryID)
+                bind(stmt, 2, oldID.uuidString)
+                bind(stmt, 3, id.uuidString)
+                let result = sqlite3_step(stmt)
+                sqlite3_finalize(stmt)
+                guard result == SQLITE_DONE else {
+                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
+                }
+            }
+
+            for (oldID, newID) in songIDMap {
+                guard let stmt = prepare("UPDATE playlist_items SET song_id = ? WHERE song_id = ?") else {
+                    throw LibraryDatabaseError.transactionFailed("Could not prepare playlist item update")
+                }
+                bind(stmt, 1, newID.uuidString)
+                bind(stmt, 2, oldID.uuidString)
+                let result = sqlite3_step(stmt)
+                sqlite3_finalize(stmt)
+                guard result == SQLITE_DONE else {
+                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
+                }
+            }
+
+            if !songIDMap.isEmpty, let savedQueue {
+                let entries = savedQueue.entries.map {
+                    PersistedQueueEntry(id: $0.id,
+                                        songID: songIDMap[$0.songID] ?? $0.songID)
+                }
+                let baseEntries = savedQueue.baseEntries.map {
+                    PersistedQueueEntry(id: $0.id,
+                                        songID: songIDMap[$0.songID] ?? $0.songID)
+                }
+                try writePlayerQueue(PersistedPlayerQueue(
+                    entries: entries,
+                    baseEntries: baseEntries,
+                    nextQueueID: savedQueue.nextQueueID,
+                    currentIndex: savedQueue.currentIndex,
+                    elapsed: savedQueue.elapsed
+                ))
+            }
+
+            for (oldID, newID) in songIDMap {
+                guard let temporaryID = temporaryIDs[oldID],
+                      let stmt = prepare("UPDATE songs SET id = ? WHERE id = ?") else {
+                    throw LibraryDatabaseError.transactionFailed("Could not prepare song ID update")
+                }
+                bind(stmt, 1, newID.uuidString)
+                bind(stmt, 2, temporaryID)
+                let result = sqlite3_step(stmt)
+                sqlite3_finalize(stmt)
+                guard result == SQLITE_DONE else {
+                    throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
+                }
+            }
+
+            try executeThrowing("COMMIT;")
+        } catch {
+            exec("ROLLBACK;")
+            throw error
+        }
+        return songIDMap
     }
 
     func setLibraryEnabled(_ id: UUID, enabled: Bool) throws {
@@ -1597,8 +1278,18 @@ final class LibraryDatabase {
     /// Stores queue entries as stable IDs plus song IDs. An empty queue removes
     /// the saved row; a cleared or finished queue should not reappear.
     func savePlayerQueue(_ state: PersistedPlayerQueue) {
+        do {
+            try writePlayerQueue(state)
+        } catch {
+            AppLog.database.error("Could not save the player queue: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Throwing variant used inside transactions that must roll back if the
+    /// saved queue cannot be updated.
+    private func writePlayerQueue(_ state: PersistedPlayerQueue) throws {
         guard !state.entries.isEmpty else {
-            exec("DELETE FROM player_queue WHERE id = 1;")
+            try executeThrowing("DELETE FROM player_queue WHERE id = 1;")
             return
         }
 
@@ -1607,8 +1298,7 @@ final class LibraryDatabase {
               let baseData = try? encoder.encode(state.baseEntries),
               let queueJSON = String(data: queueData, encoding: .utf8),
               let baseJSON = String(data: baseData, encoding: .utf8) else {
-            AppLog.database.error("Could not encode the player queue for saving")
-            return
+            throw LibraryDatabaseError.transactionFailed("Could not encode the player queue")
         }
         guard let stmt = prepare("""
                   INSERT OR REPLACE INTO player_queue
@@ -1616,8 +1306,7 @@ final class LibraryDatabase {
                        current_index, elapsed, updated_at)
                   VALUES (1, ?, ?, ?, ?, ?, ?)
                   """) else {
-            AppLog.database.error("Could not prepare the player queue save: \(self.databaseErrorMessage, privacy: .public)")
-            return
+            throw LibraryDatabaseError.transactionFailed("Could not prepare the player queue save")
         }
         bind(stmt, 1, queueJSON)
         bind(stmt, 2, baseJSON)
@@ -1627,8 +1316,8 @@ final class LibraryDatabase {
         bind(stmt, 6, Date().timeIntervalSince1970)
         let result = sqlite3_step(stmt)
         sqlite3_finalize(stmt)
-        if result != SQLITE_DONE {
-            AppLog.database.error("Could not save the player queue (SQLite \(result, privacy: .public)): \(self.databaseErrorMessage, privacy: .public)")
+        guard result == SQLITE_DONE else {
+            throw LibraryDatabaseError.transactionFailed(databaseErrorMessage)
         }
     }
 
@@ -1786,16 +1475,4 @@ final class LibraryDatabase {
     private func double(_ stmt: OpaquePointer?, _ index: Int32) -> Double {
         sqlite3_column_double(stmt, index)
     }
-
-    private func optionalDouble(_ stmt: OpaquePointer?, _ index: Int32) -> Double? {
-        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-        return sqlite3_column_double(stmt, index)
-    }
-
-    private func blob(_ stmt: OpaquePointer?, _ index: Int32) -> Data? {
-        guard let pointer = sqlite3_column_blob(stmt, index) else { return nil }
-        let count = Int(sqlite3_column_bytes(stmt, index))
-        return Data(bytes: pointer, count: count)
-    }
-
 }

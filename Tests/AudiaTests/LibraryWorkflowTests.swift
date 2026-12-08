@@ -517,8 +517,8 @@ final class LibraryWorkflowTests: XCTestCase {
         try database.setLibraryIdentifier(first.id, identifier: "Favorites")
         let renamed = try XCTUnwrap(database.loadLibraries().first { $0.id == first.id })
         XCTAssertEqual(renamed.identifier, "Favorites")
-        XCTAssertEqual(renamed.idNamespace, "library1",
-                       "Renaming must not change the namespace until a rekey")
+        XCTAssertEqual(renamed.idNamespace, "favorites",
+                       "Renaming must update the namespace immediately")
         XCTAssertThrowsError(try database.setLibraryIdentifier(second.id, identifier: "favorites"))
     }
 
@@ -533,11 +533,6 @@ final class LibraryWorkflowTests: XCTestCase {
                                   name: "B",
                                   identifier: "Second",
                                   idNamespace: "second")
-        let renamedConflict = MusicLibrary(id: UUID(),
-                                           path: "/music/c",
-                                           name: "C",
-                                           identifier: "favorites",
-                                           idNamespace: "other")
 
         XCTAssertThrowsError(try LibraryIdentityValidator.validateNew(
             identifier: "favorites",
@@ -562,13 +557,6 @@ final class LibraryWorkflowTests: XCTestCase {
             existing: [first],
             excluding: first.id
         ))
-
-        XCTAssertThrowsError(try LibraryIdentityValidator.validateRekey(
-            libraries: [first, renamedConflict]
-        ))
-        XCTAssertNoThrow(try LibraryIdentityValidator.validateRekey(
-            libraries: [first, second]
-        ))
     }
 
     @MainActor
@@ -582,8 +570,8 @@ final class LibraryWorkflowTests: XCTestCase {
                                                  name: "Media",
                                                  identifier: "library1")
         try database.setLibraryIdentifier(library.id, identifier: "Favorites")
-        XCTAssertEqual(database.loadLibraries().first?.idNamespace, "library1")
-        XCTAssertEqual(database.nextLibraryIdentifier(), "library2")
+        XCTAssertEqual(database.loadLibraries().first?.idNamespace, "favorites")
+        XCTAssertEqual(database.nextLibraryIdentifier(), "library1")
     }
 
     @MainActor
@@ -645,90 +633,100 @@ final class LibraryWorkflowTests: XCTestCase {
     }
 
     @MainActor
-    func testRekeyRecomputesIDsAndPreservesMetadata() throws {
+    func testRenamingLibraryIdentifierImmediatelyUpdatesDatabase() throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture) }
-        let mediaRoot = fixture.appendingPathComponent("media", isDirectory: true)
-        try FileManager.default.createDirectory(at: mediaRoot, withIntermediateDirectories: true)
-        let audioURL = mediaRoot.appendingPathComponent("song.wav")
-        try makeWaveFile().write(to: audioURL)
-        let canonicalAudioPath = audioURL.resolvingSymlinksInPath().path
-        let databasePath = fixture.appendingPathComponent("library.sqlite").path
+        let firstRoot = fixture.appendingPathComponent("first", isDirectory: true)
+        let secondRoot = fixture.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: firstRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondRoot, withIntermediateDirectories: true)
+        let firstAudio = firstRoot.appendingPathComponent("song.wav")
+        let secondAudio = secondRoot.appendingPathComponent("other.wav")
+        try makeWaveFile().write(to: firstAudio)
+        try makeWaveFile().write(to: secondAudio)
+        let database = LibraryDatabase(path: fixture.appendingPathComponent("library.sqlite").path)
+        defer { database.closeForTermination() }
 
-        var database = LibraryDatabase(path: databasePath)
-        let library = try database.ensureLibrary(path: mediaRoot.path,
-                                                 name: "Media",
-                                                 identifier: "library1")
-        try database.setLibraryIdentifier(library.id, identifier: "Favorites")
-        XCTAssertEqual(database.loadLibraries().first?.idNamespace, "library1")
+        let firstLibrary = try database.ensureLibrary(path: firstRoot.path,
+                                                      name: "First",
+                                                      identifier: "library1")
+        let secondLibrary = try database.ensureLibrary(path: secondRoot.path,
+                                                       name: "Second",
+                                                       identifier: "library2")
+        let firstTrack = makeTrack(path: firstAudio.resolvingSymlinksInPath().path,
+                                   title: "First Song", album: "First Album")
+        let secondTrack = makeTrack(path: secondAudio.resolvingSymlinksInPath().path,
+                                    title: "Second Song", album: "Second Album")
+        _ = database.sync(tracks: [firstTrack, secondTrack],
+                          libraries: [firstLibrary, secondLibrary])
 
-        let track = makeTrack(path: canonicalAudioPath, title: "Song", album: "Test Album")
-        _ = database.sync(tracks: [track], libraries: [library])
-        let oldSong = try XCTUnwrap(database.loadLibrary().albums.first?.songs.first)
-        let oldSongID = SongIdentity.songID(namespace: "library1",
-                                            relativePath: "song.wav")
-        XCTAssertEqual(oldSong.id, oldSongID)
+        let initialAlbums = database.loadLibrary().albums
+        let oldFirstAlbumID = try XCTUnwrap(initialAlbums.first { $0.title == "First Album" }?.id)
+        let songs = initialAlbums.flatMap(\.songs)
+        let oldFirstSong = try XCTUnwrap(songs.first { $0.title == "First Song" })
+        let oldSecondSong = try XCTUnwrap(songs.first { $0.title == "Second Song" })
+        let oldFirstSongID = SongIdentity.songID(namespace: "library1",
+                                                 relativePath: "song.wav")
+        let oldSecondSongID = SongIdentity.songID(namespace: "library2",
+                                                  relativePath: "other.wav")
+        XCTAssertEqual(oldFirstSong.id, oldFirstSongID)
+        XCTAssertEqual(oldSecondSong.id, oldSecondSongID)
 
-        let dateAdded = oldSong.dateAdded
+        let dateAdded = oldFirstSong.dateAdded
         let starredAt: TimeInterval = 1_234_567.89
         let playlist = database.createPlaylist(name: "Keep Me")
-        database.addSongsToPlaylist(playlist.id, songIDs: [oldSong.id])
-        database.recordPlay(oldSong.id)
-        database.recordPlay(oldSong.id)
-        database.setStarred(oldSong.id, starred: true, timestamp: starredAt)
+        database.addSongsToPlaylist(playlist.id,
+                                    songIDs: [oldFirstSongID, oldSecondSongID])
+        database.recordPlay(oldFirstSongID)
+        database.recordPlay(oldFirstSongID)
+        database.setStarred(oldFirstSongID, starred: true, timestamp: starredAt)
         database.savePlayerQueue(PersistedPlayerQueue(
-            entries: [PersistedQueueEntry(id: 5, songID: oldSong.id)],
-            baseEntries: [PersistedQueueEntry(id: 5, songID: oldSong.id)],
-            nextQueueID: 6,
+            entries: [PersistedQueueEntry(id: 5, songID: oldFirstSongID),
+                      PersistedQueueEntry(id: 6, songID: oldSecondSongID)],
+            baseEntries: [PersistedQueueEntry(id: 6, songID: oldSecondSongID),
+                          PersistedQueueEntry(id: 5, songID: oldFirstSongID)],
+            nextQueueID: 7,
             currentIndex: 0,
             elapsed: 12
         ))
 
-        database.closeForTermination()
-        let replacementAlbumID = UUID()
-        try runSQLite(databasePath, """
-            UPDATE albums SET id = '\(replacementAlbumID.uuidString)';
-            UPDATE songs SET album_id = '\(replacementAlbumID.uuidString)';
-            """)
-        database = LibraryDatabase(path: databasePath)
-        defer { database.closeForTermination() }
+        let songIDMap = try database.setLibraryIdentifier(firstLibrary.id,
+                                                          identifier: "Favorites")
+        let expectedFirstSongID = SongIdentity.songID(namespace: "favorites",
+                                                      relativePath: "song.wav")
+        XCTAssertEqual(songIDMap, [oldFirstSongID: expectedFirstSongID])
 
-        var logMessages: [String] = []
-        var phases: [String] = []
-        let reporter = RekeyProgressReporter(
-            info: { logMessages.append($0) },
-            phase: { phase, _ in phases.append(phase) }
-        )
-        let rekeyed = try database.rekeyAllLibraries(reporter: reporter)
-        XCTAssertTrue(logMessages.contains { $0.contains("Loaded") })
-        XCTAssertTrue(logMessages.contains { $0.contains("Backup created") })
-        XCTAssertTrue(phases.contains("Calculating new UUIDs"))
-        let expectedSongID = SongIdentity.songID(namespace: "favorites",
-                                                 relativePath: "song.wav")
-        let expectedArtistID = SongIdentity.artistID(name: "Test Artist").uuidString
-        let expectedAlbumID = SongIdentity.albumID(artistID: expectedArtistID,
-                                                   title: "Test Album")
-        XCTAssertEqual(rekeyed.songIDMap[oldSongID], expectedSongID)
-        XCTAssertEqual(rekeyed.albumIDMap[replacementAlbumID], expectedAlbumID)
+        let renamed = try XCTUnwrap(database.loadLibraries().first { $0.id == firstLibrary.id })
+        XCTAssertEqual(renamed.identifier, "Favorites")
+        XCTAssertEqual(renamed.idNamespace, "favorites")
 
         let loaded = database.loadLibrary()
-        let newSong = try XCTUnwrap(loaded.albums.flatMap(\.songs).first)
-        XCTAssertEqual(newSong.id, expectedSongID)
-        XCTAssertEqual(newSong.plays, 2)
-        XCTAssertTrue(newSong.isStarred)
-        XCTAssertEqual(newSong.starredAt, starredAt, accuracy: 0.001)
-        XCTAssertEqual(newSong.dateAdded, dateAdded, accuracy: 0.001)
-        XCTAssertEqual(loaded.albums.first?.id, expectedAlbumID)
-        XCTAssertEqual(database.playlistSongIDs(playlist.id), [expectedSongID])
+        let newFirstSong = try XCTUnwrap(loaded.albums.flatMap(\.songs)
+            .first { $0.title == "First Song" })
+        let newSecondSong = try XCTUnwrap(loaded.albums.flatMap(\.songs)
+            .first { $0.title == "Second Song" })
+        XCTAssertEqual(newFirstSong.id, expectedFirstSongID)
+        XCTAssertEqual(newSecondSong.id, oldSecondSongID,
+                       "Renaming one library must not touch another library's song IDs")
+        XCTAssertEqual(newFirstSong.plays, 2)
+        XCTAssertTrue(newFirstSong.isStarred)
+        XCTAssertEqual(newFirstSong.starredAt, starredAt, accuracy: 0.001)
+        XCTAssertEqual(newFirstSong.dateAdded, dateAdded, accuracy: 0.001)
+        XCTAssertEqual(loaded.albums.first { $0.title == "First Album" }?.id,
+                       oldFirstAlbumID,
+                       "Album IDs do not depend on the library identifier")
+
+        XCTAssertEqual(database.playlistSongIDs(playlist.id),
+                       [expectedFirstSongID, oldSecondSongID])
 
         let queue = try XCTUnwrap(database.loadPlayerQueue())
-        XCTAssertEqual(queue.entries.map(\.songID), [expectedSongID])
-        XCTAssertEqual(queue.entries.map(\.id), [5])
+        XCTAssertEqual(queue.entries.map(\.songID), [expectedFirstSongID, oldSecondSongID])
+        XCTAssertEqual(queue.baseEntries.map(\.songID), [oldSecondSongID, expectedFirstSongID])
+        XCTAssertEqual(queue.entries.map(\.id), [5, 6])
         XCTAssertEqual(queue.currentIndex, 0)
         XCTAssertEqual(queue.elapsed, 12, accuracy: 0.001)
-        XCTAssertEqual(database.loadLibraries().first?.idNamespace, "favorites")
 
-        XCTAssertTrue(FileManager.default.fileExists(atPath: audioURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstAudio.path))
     }
 
     @MainActor
