@@ -456,7 +456,7 @@ final class PlayerState: ObservableObject {
         avPlayer?.isMuted = isVolumeLocked && isSystemMuted
     }
 
-    var isDecodingAudio: Bool { avPlayer != nil }
+    var isDecodingAudio: Bool { avPlayer?.currentItem != nil }
 
     // MARK: Transport
 
@@ -599,7 +599,7 @@ final class PlayerState: ObservableObject {
         }
 
         isPlaying = false
-        avPlayer = nil
+        releasePlayer()
         seekGraceUntil = nil
         lastPersistedElapsed = elapsed
         persistQueue()
@@ -607,7 +607,7 @@ final class PlayerState: ObservableObject {
 
     /// Called before the database closes during app termination.
     func persistQueueForTermination() {
-        if let avPlayer {
+        if let avPlayer, avPlayer.currentItem != nil {
             let time = avPlayer.currentTime().seconds
             if time.isFinite { elapsed = max(time, 0) }
         }
@@ -985,11 +985,11 @@ final class PlayerState: ObservableObject {
         guard let song = currentSong else { return }
 
         if isPlaying {
-            if let avPlayer {
+            if let avPlayer, avPlayer.currentItem != nil {
                 let time = avPlayer.currentTime().seconds
                 if time.isFinite { elapsed = time }
+                avPlayer.pause()
             }
-            avPlayer?.pause()
             isPlaying = false
             stopTimer()
             seekGraceUntil = nil
@@ -1002,11 +1002,13 @@ final class PlayerState: ObservableObject {
                 beginCurrentTrack(countPlay: false)
                 return
             }
-            if avPlayer == nil, song.fileURL != nil {
+            if avPlayer?.currentItem == nil, song.fileURL != nil {
                 beginCurrentTrack(countPlay: false, startAt: elapsed)
                 return
             }
-            avPlayer?.play()
+            if avPlayer?.currentItem != nil {
+                avPlayer?.play()
+            }
             isPlaying = true
             startTimer()
             persistQueuePosition()
@@ -1110,7 +1112,7 @@ final class PlayerState: ObservableObject {
     }
 
     private func seek(toTime position: TimeInterval) {
-        if let avPlayer {
+        if let avPlayer, avPlayer.currentItem != nil {
             avPlayer.seek(to: CMTime(seconds: position, preferredTimescale: 600),
                           toleranceBefore: .zero,
                           toleranceAfter: .zero)
@@ -1263,12 +1265,15 @@ final class PlayerState: ObservableObject {
                 pauseForUnavailableFile(song, reason: reason)
                 return
             }
+            let player = ensureAVPlayer()
             let item = AVPlayerItem(url: url)
-            let player = AVPlayer(playerItem: item)
+            player.replaceCurrentItem(with: item)
             player.volume = Float(volume)
             player.isMuted = isVolumeLocked && isSystemMuted
-            player.audioOutputDeviceUniqueID = AudioDevices.shared.effectiveUID
-            avPlayer = player
+            let targetOutputUID = AudioDevices.shared.effectiveUID
+            if player.audioOutputDeviceUniqueID != targetOutputUID {
+                player.audioOutputDeviceUniqueID = targetOutputUID
+            }
             pendingPlayCountSongID = countPlay ? song.id : nil
 
             endObserver = NotificationCenter.default.addObserver(
@@ -1319,21 +1324,38 @@ final class PlayerState: ObservableObject {
         }
     }
 
+    private func ensureAVPlayer() -> AVPlayer {
+        if let avPlayer { return avPlayer }
+        let player = AVPlayer()
+        avPlayer = player
+        return player
+    }
+
     private func releasePlayer() {
         stopSeekHold()
-        avPlayer?.pause()
-        avPlayer = nil
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
+        }
+        if let player = avPlayer {
+            player.pause()
+            if let item = player.currentItem {
+                item.cancelPendingSeeks()
+                item.asset.cancelLoading()
+            }
+            player.replaceCurrentItem(with: nil)
         }
     }
 
     private func applyOutputDevice() {
         guard let avPlayer else { return }
+        let targetUID = AudioDevices.shared.effectiveUID
+        if avPlayer.audioOutputDeviceUniqueID != targetUID {
+            avPlayer.audioOutputDeviceUniqueID = targetUID
+        }
+        guard avPlayer.currentItem != nil else { return }
         let time = avPlayer.currentTime()
         let wasPlaying = isPlaying
-        avPlayer.audioOutputDeviceUniqueID = AudioDevices.shared.effectiveUID
         if time.isValid {
             avPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
             seekGraceUntil = Date().addingTimeInterval(0.3)
